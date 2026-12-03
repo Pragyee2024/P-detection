@@ -1,35 +1,23 @@
-"""Turn a sustained-vowel recording into the 22 features used by the dataset.
-
-    from models.extract_features import extract_features, extract_with_warnings
-
-    feats = extract_features("recording.wav")            # dict, in features.json order
-    feats, warnings = extract_with_warnings("rec.wav")   # plus a list of warning strings
-
-Bad audio raises AudioError (a ValueError) with a message that is safe to show to the user,
-so the API can return it as {"error": ...} with HTTP 400.
-
-HOW EACH FEATURE IS OBTAINED
+"""
+The Features extracted are:
   Measured directly with Praat (parselmouth):
-    MDVP:Fo/Fhi/Flo, Jitter (5 features), Shimmer (6 features), HNR
+    MDVP: Fo/Fhi/Flo, Jitter (5 features), Shimmer (6 features), HNR
   Implemented from the literature (Little et al. 2007/2009), approximate:
     PPE, RPDE, DFA, D2
   Surrogates fitted on the dataset (see models/fit_surrogates.py), approximate:
     NHR, spread1, spread2
-The dataset values came from a different (proprietary) toolchain, so live values will not match
-exactly. Validate on real recordings and check them against the dataset ranges.
 """
 import json
 from pathlib import Path
 
 import numpy as np
 
-# ---------------------------------------------------------------- settings
 HERE = Path(__file__).resolve().parent
 FEATURES = json.load(open(HERE / "features.json", encoding="utf-8"))
 SURROGATES = json.load(open(HERE / "surrogates.json", encoding="utf-8"))
 
 SR = 44100                 # the dataset was recorded at 44.1 kHz
-NL_SR = 11025              # sample rate used for the nonlinear measures (cheaper)
+NL_SR = 11025              # sample rate used for the nonlinear measures, It is cheaper
 F0_FLOOR, F0_CEIL = 75.0, 500.0
 MIN_SECONDS = 2.0          # voiced audio needed after trimming and edge removal
 MAX_ANALYSIS_SECONDS = 5.0  # analyse the middle of long takes
@@ -42,7 +30,6 @@ class AudioError(ValueError):
     """The recording cannot be analysed. The message is meant for the end user."""
 
 
-# ---------------------------------------------------------------- loading
 def load_audio(audio_file):
     import librosa
     try:
@@ -86,7 +73,7 @@ def preprocess(y, sr, warnings):
     return trimmed
 
 
-# ---------------------------------------------------------------- Praat measures
+
 def praat_features(y, sr, warnings):
     import parselmouth
     from parselmouth.praat import call
@@ -149,14 +136,12 @@ def praat_features(y, sr, warnings):
     }, f0_cycles
 
 
-# ---------------------------------------------------------------- nonlinear measures
 def ppe(f0_cycles):
     """Pitch period entropy (Little 2009): entropy of the whitened, semitone-scaled F0 sequence."""
     if len(f0_cycles) < 30:
         return float("nan")
     semis = 12.0 * np.log2(f0_cycles / REF_F0)
     semis = semis - semis.mean()
-    # whiten with a low-order linear predictor to remove slow, intentional drift
     order = 2
     X = np.column_stack([semis[order - k - 1:len(semis) - k - 1] for k in range(order)])
     target = semis[order:]
@@ -220,7 +205,7 @@ def rpde(x, fs, fo, m=4, radius=0.12, n_ref=400):
         nb = nb[(nb > i) & (nb <= i + t_max)]
         if nb.size == 0:
             continue
-        # skip the initial run of neighbours (still inside the ball), take the first re-entry
+        
         gaps = np.flatnonzero(np.diff(np.concatenate(([i], nb))) > 1)
         if gaps.size:
             times.append(nb[gaps[0]] - i)
@@ -248,7 +233,6 @@ def d2(x, fs, fo, m=5, n_pts=1500):
     return float(np.polyfit(np.log(rs), np.log(qs), 1)[0])
 
 
-# ---------------------------------------------------------------- surrogates
 def surrogate(name, base):
     s = SURROGATES[name]
     inputs = {
@@ -265,7 +249,6 @@ def surrogate(name, base):
     return float(np.clip(v, *s["clip"]))
 
 
-# ---------------------------------------------------------------- public API
 def extract_with_warnings(audio_file):
     """Return (features_dict_in_features.json_order, warnings_list)."""
     warnings = []
@@ -296,7 +279,6 @@ def extract_features(audio_file):
     return extract_with_warnings(audio_file)[0]
 
 
-# ---------------------------------------------------------------- sanity check vs dataset
 _RANGES = None
 
 
